@@ -1,0 +1,15 @@
+# Sample character records (same format as Cast Expand's cast.yaml).
+# look = appearance text used verbatim in the prompt. height is only used
+# by Cast Expand's @if conditions; the builder keeps it for compatibility.
+aria:
+  name: "Aria"
+  look: "a girl knight with long silver hair and blue eyes, wearing white and gold armor with a blue cape"
+  height: 4
+mio:
+  name: "Mio"
+  look: "a small girl mage with wavy brown hair and green eyes, wearing a teal robe and holding a wooden staff"
+  height: 2
+sana:
+  name: "Sana"
+  look: "a shrine maiden with black hair in a ponytail and red eyes, wearing a white and red miko outfit"
+  height: 3

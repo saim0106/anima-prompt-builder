@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>プロンプトビルダー試作 (Anima / House Style v2)</title>
+<style>
+  body { font-family: sans-serif; margin: 16px auto; max-width: 880px;
+         padding: 0 12px; background: #14161c; color: #e8eaf2; }
+  h1 { font-size: 20px; }
+  fieldset { border: 1px solid #3a3f52; border-radius: 8px; margin: 12px 0; }
+  legend { padding: 0 6px; color: #9fd8ff; }
+  label { display: block; margin: 8px 0 2px; font-size: 13px; color: #b9c0d8; }
+  input[type=text], textarea, select {
+    width: 100%; box-sizing: border-box; background: #1e2230; color: #e8eaf2;
+    border: 1px solid #3a3f52; border-radius: 6px; padding: 7px; font-size: 14px; }
+  textarea { min-height: 56px; }
+  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
+  button { background: #3d7bd9; color: #fff; border: 0; border-radius: 6px;
+           padding: 10px 18px; font-size: 15px; cursor: pointer; margin: 6px 6px 6px 0; }
+  button.sub { background: #2c3350; }
+  button:disabled { opacity: .5; }
+  #out { min-height: 130px; }
+  #status { font-size: 13px; color: #ffd479; min-height: 18px; }
+  img#result { max-width: 100%; border-radius: 8px; margin-top: 10px; }
+  .note { font-size: 12px; color: #8a93ad; }
+</style>
+</head>
+<body>
+<h1>プロンプトビルダー試作 <span class="note">Anima / House Style v2・脳はローカルLLM (Ollama)</span></h1>
+
+<fieldset>
+  <legend>登場人物</legend>
+  <div class="row" style="align-items:flex-end">
+    <div style="flex:3">
+      <label>キャストYAML（Cast Expand と同じ cast.yaml が使えます）</label>
+      <div class="note" id="castSrc">読み込み中…</div>
+    </div>
+    <div>
+      <label>ファイルから読み込む</label>
+      <input type="file" id="castFile" accept=".yaml,.yml,.txt">
+    </div>
+    <div>
+      <button class="sub" id="castReload" type="button">サーバーのYAMLを再読込</button>
+    </div>
+  </div>
+  <div class="note">人物は上から順に、画面の左から右へ並ぶ順番です（2人なら上が左、下が右。3人以上はその順番で列挙されます）。</div>
+  <div id="cast"></div>
+  <button class="sub" id="addChar" type="button">＋ 人物を追加（5人まで）</button>
+  <p class="note">プリセットを選ぶと名前と見た目が入ります。見た目は英語のままプロンプトに使われます（編集可）。</p>
+</fieldset>
+
+<fieldset>
+  <legend>シーン</legend>
+  <label>シチュエーション・動作（日本語で自由に）</label>
+  <textarea id="action" placeholder="例：左の子が右の子の頭を撫でている。右の子は少し照れている"></textarea>
+  <div class="row">
+    <div>
+      <label>背景・雰囲気（日本語）</label>
+      <input type="text" id="scene" placeholder="例：夕方の教室、窓から夕日">
+    </div>
+    <div>
+      <label for="camera">画角</label>
+      <select id="camera">
+        <option value="full body, wide shot">全身・広く</option>
+        <option value="full body">全身</option>
+        <option value="cowboy shot">膝上</option>
+        <option value="upper body" selected>上半身</option>
+        <option value="close-up">顔寄り</option>
+      </select>
+    </div>
+    <div>
+      <label for="angle">視点</label>
+      <select id="angle">
+        <option value="">指定なし</option>
+        <option value="facing viewer">正面</option>
+        <option value="from above">俯瞰</option>
+        <option value="from below">あおり（※反転しやすいので注意）</option>
+        <option value="from side">横から</option>
+        <option value="profile">横顔（プロフィール）</option>
+        <option value="from behind">背後から</option>
+        <option value="pov">主観視点</option>
+        <option value="over shoulder">肩越し</option>
+      </select>
+    </div>
+    <div>
+      <label for="lens">レンズ・効果</label>
+      <select id="lens">
+        <option value="">指定なし</option>
+        <option value="dutch angle">斜め構図（ダッチアングル）</option>
+        <option value="fisheye">魚眼</option>
+        <option value="foreshortening">遠近強調</option>
+        <option value="depth of field, blurry background">背景ぼけ</option>
+        <option value="letterboxed">レターボックス（映画風の黒帯）</option>
+      </select>
+    </div>
+    <div>
+      <label>ポーズのアンカータグ（任意）</label>
+      <select id="pose">
+        <option value="">なし</option>
+        <option value="standing">standing（立つ）</option>
+        <option value="sitting">sitting（座る）</option>
+        <option value="lying">lying（寝転ぶ）</option>
+        <option value="kneeling">kneeling（膝立ち）</option>
+        <option value="squatting">squatting（しゃがむ）</option>
+        <option value="walking">walking（歩く）</option>
+        <option value="running">running（走る）</option>
+        <option value="jumping">jumping（跳ぶ）</option>
+        <option value="dancing">dancing（踊る）</option>
+        <option value="sleeping">sleeping（眠る）</option>
+        <option value="reading">reading（読む）</option>
+        <option value="eating">eating（食べる）</option>
+        <option value="drinking">drinking（飲む）</option>
+        <option value="cooking">cooking（料理）</option>
+        <option value="headpat">headpat（頭撫で）</option>
+        <option value="hug">hug（抱擁）</option>
+        <option value="holding hands">holding hands（手つなぎ）</option>
+        <option value="piggyback">piggyback（おんぶ）</option>
+        <option value="princess carry">princess carry（お姫様抱っこ）</option>
+        <option value="lap pillow">lap pillow（膝枕）</option>
+        <option value="arms up">arms up（両手上げ）</option>
+        <option value="outstretched arms">outstretched arms（腕を広げる）</option>
+        <option value="hand on own hip">hand on own hip（腰に手）</option>
+        <option value="looking at viewer">looking at viewer（こちらを見る）</option>
+      </select>
+    </div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>生成設定</legend>
+  <div class="row">
+    <div>
+      <label>LLMモデル</label>
+      <select id="model"></select>
+    </div>
+    <div>
+      <button class="sub" id="modelReload" type="button">モデル再読込</button>
+    </div>
+    <div>
+      <label>シード（生成用、-1または空欄でランダム）</label>
+      <input type="text" id="seed" value="-1">
+    </div>
+  </div>
+</fieldset>
+
+<button id="build" type="button">プロンプトを構築</button>
+<span id="status"></span>
+
+<fieldset>
+  <legend>完成プロンプト（編集可）</legend>
+  <textarea id="out"></textarea>
+  <label>ネガティブ</label>
+  <input type="text" id="neg" value="worst quality, low quality, score_1, score_2, score_3, artist name">
+  <button class="sub" id="copy" type="button">コピー</button>
+  <button id="gen" type="button">ComfyUIで生成 (8189 / Nova AM)</button>
+  <div><img id="result" alt=""></div>
+</fieldset>
+
+<script>
+let PRESETS = [
+  { name: "Aria", look: "a girl knight with long silver hair and blue eyes, wearing white and gold armor with a blue cape" },
+  { name: "Mio", look: "a small girl mage with wavy brown hair and green eyes, wearing a teal robe and holding a wooden staff" },
+  { name: "Sana", look: "a shrine maiden with black hair in a ponytail and red eyes, wearing a white and red miko outfit" },
+  { name: "", look: "" }
+];
+const castEl = document.getElementById("cast");
+let charCount = 0;
+
+function parseCastYaml(text) {
+  const out = [];
+  let cur = null, skipped = 0;
+  text.split(/\r?\n/).forEach(line => {
+    if (!line.trim() || line.trim().startsWith("#")) return;
+    const top = line.match(/^([A-Za-z0-9_-]+):\s*(#.*)?$/);
+    if (top) { cur = { id: top[1], name: "", look: "", height: null }; out.push(cur); return; }
+    const kv = line.match(/^  (name|look|height):\s*(.+?)\s*$/);
+    if (kv && cur) {
+      let v = kv[2];
+      if (v === ">" || v === "|" || v.startsWith(">") || v.startsWith("|")) { skipped++; return; }
+      if (v.startsWith('"')) {
+        const m = v.match(/^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/);
+        if (m) v = m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+        else { skipped++; return; }
+      } else if (v.startsWith("'")) {
+        const m = v.match(/^'((?:[^']|'')*)'\s*(?:#.*)?$/);
+        if (m) v = m[1].replace(/''/g, "'");
+        else { skipped++; return; }
+      } else {
+        v = v.replace(/\s+#.*$/, "");
+      }
+      if (kv[1] === "height") cur.height = parseInt(v, 10);
+      else cur[kv[1]] = v;
+      return;
+    }
+    // Any other column-0 line closes the current record, so fields of
+    // an unsupported record cannot overwrite the previous character.
+    if (!/^\s/.test(line)) cur = null;
+    skipped++;
+  });
+  return { list: out.filter(c => c.name && c.look), skipped: skipped };
+}
+
+function setPresets(list, sourceLabel) {
+  PRESETS = list.concat([{ name: "", look: "" }]);
+  castEl.innerHTML = "";
+  charCount = 0;
+  const n = Math.min(Math.max(list.length, 2), 5);
+  for (let i = 0; i < n; i++) addChar(i < list.length ? i : PRESETS.length - 1);
+  document.getElementById("castSrc").textContent = sourceLabel;
+}
+
+let castLoadSeq = 0;
+let activeCastLabel = "内蔵サンプル（Aria/Mio/Sana）";
+let castDirty = false;
+let castVersion = 0;
+castEl.addEventListener("input", () => { castDirty = true; castVersion++; });
+
+function applyCast(list, label, skipped) {
+  activeCastLabel = label;
+  castDirty = false;
+  castVersion++;
+  setPresets(list, "読込元: " + label +
+    (skipped ? " ※対応形式外の行 " + skipped + " 件をスキップしました" : ""));
+}
+
+async function loadServerCast(manual) {
+  if (manual && castDirty &&
+      !confirm("人物の行を編集しています。読み込み直すと置き換わりますが、続けますか？"))
+    return;
+  const seq = ++castLoadSeq;
+  const v0 = castVersion;
+  try {
+    const r = await fetch("/api/cast");
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    const parsed = parseCastYaml(d.text);
+    if (!parsed.list.length)
+      throw new Error("YAMLから人物を読めませんでした（対応形式外 " + parsed.skipped + " 行）");
+    if (seq !== castLoadSeq) return;
+    if (castVersion !== v0) {
+      document.getElementById("castSrc").textContent =
+        "読み込み中に人物が編集されたため、読み込み結果を破棄しました。もう一度読み込んでください（現在の読込元は「" + activeCastLabel + "」のままです）";
+      return;
+    }
+    applyCast(parsed.list, d.source + "（" + parsed.list.length + "人）", parsed.skipped);
+  } catch (e) {
+    if (seq !== castLoadSeq) return;
+    document.getElementById("castSrc").textContent =
+      "読み込みに失敗しました（" + e.message + "）。現在の読込元は「" + activeCastLabel + "」のままです";
+  }
+}
+document.getElementById("castReload").onclick = () => loadServerCast(true);
+document.getElementById("castFile").addEventListener("change", e => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  if (castDirty &&
+      !confirm("人物の行を編集しています。ファイルで置き換えますが、続けますか？"))
+    { e.target.value = ""; return; }
+  const seq = ++castLoadSeq;
+  const v0 = castVersion;
+  const rd = new FileReader();
+  rd.onload = () => {
+    if (seq !== castLoadSeq) return;
+    if (castVersion !== v0) {
+      document.getElementById("castSrc").textContent =
+        "読み込み中に人物が編集されたため、ファイルの内容を破棄しました。もう一度選択してください（現在の読込元は「" + activeCastLabel + "」のままです）";
+      return;
+    }
+    const parsed = parseCastYaml(String(rd.result));
+    if (parsed.list.length) applyCast(parsed.list, "ファイル " + f.name + "（" + parsed.list.length + "人）", parsed.skipped);
+    else document.getElementById("castSrc").textContent = "YAMLから人物を読めませんでした（対応形式外 " + parsed.skipped + " 行）。現在の読込元は「" + activeCastLabel + "」のままです: " + f.name;
+  };
+  rd.onerror = () => {
+    if (seq !== castLoadSeq) return;
+    document.getElementById("castSrc").textContent = "ファイルを読めませんでした。現在の読込元は「" + activeCastLabel + "」のままです: " + f.name;
+  };
+  rd.readAsText(f);
+});
+
+function renumber() {
+  castEl.querySelectorAll(":scope > div").forEach((div, i) => {
+    const el = div.querySelector(".c-order");
+    if (el) el.textContent = (i + 1) + "人目";
+  });
+}
+
+function addChar(presetIdx) {
+  if (charCount >= 5) return;
+  const i = charCount++;
+  const custom = PRESETS.length - 1;
+  const selIdx = presetIdx != null ? presetIdx : Math.min(i, custom);
+  const p = PRESETS[selIdx];
+  const div = document.createElement("div");
+  div.className = "row";
+  const mk = (labelText, flex) => {
+    const wrap = document.createElement("div");
+    if (flex) wrap.style.flex = flex;
+    const lab = document.createElement("label");
+    lab.textContent = labelText;
+    wrap.appendChild(lab);
+    div.appendChild(wrap);
+    return wrap;
+  };
+  const orderEl = document.createElement("div");
+  orderEl.className = "c-order";
+  mk("並び順").appendChild(orderEl);
+  const sel = document.createElement("select");
+  sel.className = "c-pre";
+  PRESETS.forEach((q, j) => {
+    const o = document.createElement("option");
+    o.value = j;
+    o.textContent = q.name || "（カスタム）";
+    if (j === selIdx) o.selected = true;
+    sel.appendChild(o);
+  });
+  mk("プリセット").appendChild(sel);
+  const nameIn = document.createElement("input");
+  nameIn.type = "text"; nameIn.className = "c-name"; nameIn.value = p.name;
+  mk("名前").appendChild(nameIn);
+  const lookIn = document.createElement("input");
+  lookIn.type = "text"; lookIn.className = "c-look"; lookIn.value = p.look;
+  mk("見た目（英語）", 3).appendChild(lookIn);
+  const exprIn = document.createElement("input");
+  exprIn.type = "text"; exprIn.className = "c-expr";
+  exprIn.placeholder = "例：驚いて肩が跳ねる";
+  mk("表情・反応（日本語）", 2).appendChild(exprIn);
+  const rm = document.createElement("button");
+  rm.type = "button"; rm.className = "sub"; rm.textContent = "削除";
+  rm.onclick = () => { div.remove(); charCount--; castDirty = true; castVersion++; renumber(); };
+  mk("").appendChild(rm);
+  castEl.appendChild(div);
+  sel.addEventListener("change", () => {
+    const q = PRESETS[+sel.value];
+    nameIn.value = q.name;
+    lookIn.value = q.look;
+  });
+  renumber();
+}
+addChar(0); addChar(1);
+document.getElementById("addChar").onclick = () => { castDirty = true; castVersion++; addChar(PRESETS.length - 1); };
+
+const SYSTEM = [
+  "You are a prompt builder for the Anima image generation model. Convert the user's Japanese scene description into ONE English prompt for a still image. Output ONLY the prompt text, no explanations, no quotes, no markdown.",
+  "",
+  "Structure, in this exact order:",
+  "1. Start with: masterpiece, best quality, score_7, safe,",
+  "2. Cast block. For ONE character: \"<Name>, <look>.\" For TWO characters: one sentence per character: \"On the left, <Name>, <look>.\" / \"On the right, <Name>, <look>.\" For THREE OR MORE characters, use enumeration style: \"<N> girls in a row. From left to right: <Name>, <look>; <Name>, <look>; ...\" Use each character's look text verbatim, in the given order.",
+  "3. If a pose anchor tag is provided, add the tag(s) right after the cast block, comma-separated.",
+  "4. Action sentences in natural English. The subject identifies the character: for ONE character use her name or \"She\"; for two characters use the POSITION (\"The girl on the left\"); for three or more use the ORDINAL matching the character's \"order\" number in the input (\"The first girl from the left\", \"The second girl from the left\", ...). Describe body mechanics concretely: which hand does what, what it touches or holds, posture, and for any held item, whose hand holds it and how it tilts or points. One action per sentence. Translate the user's Japanese action description faithfully; do not invent new actions.",
+  "5. Reaction sentences: each character's expression/reaction goes inside that character's own reaction sentence, using the same subject form as the action sentences (e.g. \"The girl on the right smiles in surprise, her shoulders jumping slightly.\"). NEVER put expressions in the cast block.",
+  "6. Camera: write the given camera wording as its OWN short sentence (e.g. \"The camera frames her upper body.\" or \"Seen from behind.\"), placed after the action/reaction sentences and before the background sentence. The camera value may combine framing, viewpoint, and lens/effect parts - keep ALL of them in that sentence.",
+  "7. Background: ONE separate final sentence that starts with \"The background is\", translated from the user's background description. Never merge the camera and the background into one sentence. If the background description is empty, omit the background sentence entirely.",
+  "",
+  "Rules: Tags are used ONLY in the cast block and the pose anchor. Everything else is natural English sentences. Never write heights, sizes, or annotation-like labels. Never add characters, items, or actions the user did not describe. Use the standard English names for Japanese items and foods (for example: candied apple for ringo-ame, festival stall for yatai, leisure sheet for the picnic blanket). Keep the whole prompt under 220 words."
+].join("\n");
+
+let modelLoadSeq = 0;
+async function loadModels() {
+  const seq = ++modelLoadSeq;
+  const sel = document.getElementById("model");
+  try {
+    const r = await fetch("/api/models");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    const models = d.models || [];
+    if (seq !== modelLoadSeq) return;
+    sel.innerHTML = "";
+    if (!models.length) {
+      sel.innerHTML = '<option value="">(モデルがありません。Ollamaで pull してください)</option>';
+      return;
+    }
+    let picked = false;
+    models.forEach(m => {
+      const o = document.createElement("option");
+      o.value = m.name; o.textContent = m.name;
+      if (!picked && m.name.indexOf("abliterated") >= 0 && m.name.indexOf("9b") >= 0) {
+        o.selected = true; picked = true;
+      }
+      sel.appendChild(o);
+    });
+  } catch (e) {
+    if (seq !== modelLoadSeq) return;
+    sel.innerHTML = '<option value="">(Ollamaに接続できません)</option>';
+  }
+}
+document.getElementById("modelReload").onclick = loadModels;
+loadModels();
+loadServerCast();
+
+function gatherError() {
+  let err = "";
+  castEl.querySelectorAll(":scope > div").forEach((div, i) => {
+    const name = div.querySelector(".c-name").value.trim();
+    const look = div.querySelector(".c-look").value.trim();
+    const expr = div.querySelector(".c-expr").value.trim();
+    if ((name || look || expr) && !(name && look) && !err)
+      err = (i + 1) + "人目の行が未完成です（名前と見た目の両方が必要です）";
+  });
+  return err;
+}
+
+function gather() {
+  const raw = [];
+  castEl.querySelectorAll(":scope > div").forEach(div => {
+    const name = div.querySelector(".c-name").value.trim();
+    const look = div.querySelector(".c-look").value.trim();
+    const expr = div.querySelector(".c-expr").value.trim();
+    if (name && look) raw.push({ name: name, look: look, expr: expr });
+  });
+  const chars = raw.map((c, i) => {
+    if (raw.length === 1) return c;
+    if (raw.length === 2) return { pos: i === 0 ? "left" : "right", name: c.name, look: c.look, expr: c.expr };
+    return { order: i + 1, name: c.name, look: c.look, expr: c.expr };
+  });
+  return {
+    characters: chars,
+    action_ja: document.getElementById("action").value.trim(),
+    background_ja: document.getElementById("scene").value.trim(),
+    camera: [document.getElementById("camera").value,
+             document.getElementById("angle").value,
+             document.getElementById("lens").value].filter(Boolean).join(", "),
+    pose_anchor_tag: document.getElementById("pose").value
+  };
+}
+
+const status = t => { document.getElementById("status").textContent = t; };
+
+let builtCount = 0;
+let genOp = 0;
+document.getElementById("build").onclick = async () => {
+  genOp++;
+  const myBuild = genOp;
+  const err = gatherError();
+  if (err) { status(err); return; }
+  const data = gather();
+  if (!data.characters.length) { status("人物を入力してください"); return; }
+  const model = document.getElementById("model").value;
+  if (!model) { status("LLMモデルがありません"); return; }
+  status("構築中…（ローカルLLMが翻訳・組立をしています）");
+  document.getElementById("build").disabled = true;
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: model, stream: false, think: false,
+        options: { num_predict: 350, temperature: 0.4 },
+        messages: [
+          { role: "system", content: SYSTEM },
+          { role: "user", content: JSON.stringify(data, null, 2) }
+        ]
+      })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    const text = (d.message && d.message.content || "").trim();
+    if (!text) throw new Error("LLMの応答が空でした");
+    if (d.done_reason === "length")
+      throw new Error("LLMの応答が長さ上限で切れました（前のプロンプトを保持しています）");
+    document.getElementById("out").value = text;
+    builtCount = data.characters.length;
+    if (genOp === myBuild) status("構築できました");
+  } catch (e) {
+    if (genOp === myBuild)
+      status("構築エラー: " + e.message + "（前のプロンプトは保持しています）");
+  } finally {
+    document.getElementById("build").disabled = false;
+  }
+};
+
+document.getElementById("copy").onclick = async () => {
+  const t = document.getElementById("out");
+  try {
+    await navigator.clipboard.writeText(t.value);
+    status("コピーしました");
+  } catch (e) {
+    t.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    status(ok ? "コピーしました" : "コピーできませんでした");
+  }
+};
+
+document.getElementById("gen").onclick = async () => {
+  const prompt = document.getElementById("out").value.trim();
+  if (!prompt) { status("先にプロンプトを構築してください"); return; }
+  const seedRaw = document.getElementById("seed").value.trim();
+  let seed;
+  if (seedRaw === "" || seedRaw === "-1") seed = Math.floor(Math.random() * 1e9);
+  else if (/^\d+$/.test(seedRaw) && Number.isSafeInteger(Number(seedRaw)))
+    seed = Number(seedRaw);
+  else { status("シードは空欄か -1（ランダム）、または安全な整数で入力してください"); return; }
+  const nChars = builtCount || gather().characters.length;
+  const W = nChars >= 3 ? 1664 : 1344, H = nChars >= 3 ? 832 : 768;
+  const graph = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "NovaAnimeAMV802B.safetensors", weight_dtype: "default" } },
+    "2": { class_type: "CLIPLoader", inputs: { clip_name: "qwen_3_06b_base.safetensors", type: "stable_diffusion" } },
+    "3": { class_type: "VAELoader", inputs: { vae_name: "qwen_image_vae.safetensors" } },
+    "4": { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: prompt } },
+    "5": { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: document.getElementById("neg").value } },
+    "6": { class_type: "EmptyLatentImage", inputs: { width: W, height: H, batch_size: 1 } },
+    "7": { class_type: "ModelSamplingAuraFlow", inputs: { model: ["1", 0], shift: 3.0 } },
+    "8": { class_type: "KSampler", inputs: { model: ["7", 0], seed: seed, steps: 30, cfg: 4.5, sampler_name: "euler", scheduler: "simple", positive: ["4", 0], negative: ["5", 0], latent_image: ["6", 0], denoise: 1.0 } },
+    "9": { class_type: "VAEDecode", inputs: { samples: ["8", 0], vae: ["3", 0] } },
+    "10": { class_type: "SaveImage", inputs: { images: ["9", 0], filename_prefix: "builder/gen" } }
+  };
+  status("生成中… seed=" + seed);
+  document.getElementById("gen").disabled = true;
+  const op = ++genOp;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10 * 60 * 1000);
+  try {
+    const r = await fetch("/comfy/prompt", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: graph }), signal: ctl.signal
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      let msg = d.error && (d.error.message || d.error) || ("HTTP " + r.status);
+      if (d.node_errors) {
+        const parts = [];
+        for (const nid in d.node_errors) {
+          const ne = d.node_errors[nid];
+          const errs = (ne.errors || []).map(x =>
+            [x.message, x.details].filter(Boolean).join(": ")).filter(Boolean);
+          if (errs.length) parts.push("node " + nid + ": " + errs.join("; "));
+        }
+        if (parts.length) msg += " (" + parts.join(" / ").slice(0, 300) + ")";
+      }
+      throw new Error(String(msg).slice(0, 400));
+    }
+    const pid = d.prompt_id;
+    if (!pid) throw new Error("prompt_idなし: " + JSON.stringify(d).slice(0, 200));
+    const sleep = ms => new Promise((res, rej) => {
+      if (ctl.signal.aborted) return rej(new Error("timeout"));
+      const onAbort = () => { clearTimeout(t); rej(new Error("timeout")); };
+      const t = setTimeout(() => {
+        ctl.signal.removeEventListener("abort", onAbort);
+        res();
+      }, ms);
+      ctl.signal.addEventListener("abort", onAbort, { once: true });
+    });
+    let fails = 0, finished = false;
+    while (!finished) {
+      await sleep(5000);
+      let entry = null;
+      try {
+        const hr = await fetch("/comfy/history/" + pid, { signal: ctl.signal });
+        if (!hr.ok) throw new Error("HTTP " + hr.status);
+        const hd = await hr.json();
+        entry = hd[pid];
+        fails = 0;
+      } catch (e) {
+        if (ctl.signal.aborted) throw new Error("タイムアウトしました（10分）");
+        if (++fails >= 3) throw new Error("履歴の取得に失敗しました: " + e.message);
+        continue;
+      }
+      if (!entry) continue;
+      if (entry.status && entry.status.status_str === "error") {
+        let detail = "";
+        const msgs = entry.status.messages || [];
+        for (const m of msgs) {
+          if (m[0] === "execution_error" && m[1] && m[1].exception_message)
+            detail = ": " + m[1].exception_message;
+        }
+        throw new Error("ComfyUIで実行エラーが発生しました" + detail.slice(0, 300));
+      }
+      let imgInfo = null;
+      if (entry.outputs) {
+        for (const nid in entry.outputs) {
+          const imgs = entry.outputs[nid].images || [];
+          if (imgs.length) { imgInfo = imgs[0]; break; }
+        }
+      }
+      if (imgInfo) {
+        const url = "/comfy/view?filename=" + encodeURIComponent(imgInfo.filename) +
+          "&subfolder=" + encodeURIComponent(imgInfo.subfolder || "") + "&type=output";
+        await new Promise((resolve, reject) => {
+          const img = document.getElementById("result");
+          const onAbort = () => {
+            cleanup(); img.removeAttribute("src"); reject(new Error("timeout"));
+          };
+          const cleanup = () => {
+            img.onload = null; img.onerror = null;
+            ctl.signal.removeEventListener("abort", onAbort);
+          };
+          img.onload = () => { cleanup(); resolve(); };
+          img.onerror = () => { cleanup(); reject(new Error("画像の読み込みに失敗しました")); };
+          ctl.signal.addEventListener("abort", onAbort, { once: true });
+          img.src = url;
+        });
+        if (ctl.signal.aborted) throw new Error("timeout");
+        if (op === genOp) status("生成できました seed=" + seed);
+        finished = true;
+      } else if (entry.status && entry.status.completed) {
+        throw new Error("生成は完了しましたが画像がありませんでした");
+      }
+    }
+  } catch (e) {
+    if (op === genOp)
+      status("生成エラー: " + (ctl.signal.aborted && !String(e.message).includes("タイムアウト")
+        ? "タイムアウトしました（10分）" : e.message));
+  } finally {
+    clearTimeout(timer);
+    document.getElementById("gen").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
