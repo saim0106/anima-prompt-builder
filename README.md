@@ -130,6 +130,15 @@ many.
 - **Build** → the finished English prompt (editable). **Copy**, or
   **Generate** to send it to ComfyUI (1344×768 for 1–2 characters,
   1664×832 for 3+, Nova AM graph).
+- **Brain (backend)**: which LLM writes the prompt. *Auto* (default)
+  uses Ollama for 1–3 characters and [Strata](https://github.com/Niko1221/Strata)
+  for 4+, where a larger model keeps multi-character action
+  attribution exact; you can also pin either engine. Strata is
+  optional — if it is not running (OpenAI-compatible endpoint,
+  default `http://127.0.0.1:8080`, override with the `STRATA`
+  environment variable), Auto falls back to Ollama and says so.
+  Before a Strata call the server unloads Ollama's models, because
+  the two engines must not share one GPU.
 
 ## Accuracy notes (from a 5-scene check, 2026-12)
 

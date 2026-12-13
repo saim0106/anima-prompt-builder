@@ -1,10 +1,14 @@
 """Prompt Builder server (standard library only).
 
 Serves the builder page on 127.0.0.1:8077 and proxies:
-  POST /api/chat      -> Ollama /api/chat
-  GET  /api/models    -> Ollama /api/tags
-  GET  /api/cast      -> the active cast.yaml (see find_cast_yaml)
-  POST /comfy/prompt  -> ComfyUI /prompt
+  POST /api/chat        -> Ollama /api/chat
+  POST /api/chat-strata -> Strata /v1/chat/completions (OpenAI style);
+            Ollama's loaded models are unloaded first, because the two
+            engines must not share one GPU (see unload_ollama)
+  GET  /api/models      -> Ollama /api/tags
+  GET  /api/strata-status -> Strata /v1/models (short timeout)
+  GET  /api/cast        -> the active cast.yaml (see find_cast_yaml)
+  POST /comfy/prompt    -> ComfyUI /prompt
   GET  /comfy/history/<id>, /comfy/view?... -> ComfyUI
 
 Environment:
@@ -13,6 +17,7 @@ Environment:
             Ollama and ComfyUI through this server)
   PORT      listen port (default 8077)
   OLLAMA    Ollama base URL (default http://127.0.0.1:11434)
+  STRATA    Strata base URL (default http://127.0.0.1:8080)
   COMFY     ComfyUI base URL (default http://127.0.0.1:8189)
   CAST_YAML path to cast.yaml (overrides the search below)
 
@@ -35,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8077"))
 OLLAMA = os.environ.get("OLLAMA", "http://127.0.0.1:11434")
+STRATA = os.environ.get("STRATA", "http://127.0.0.1:8080")
 COMFY = os.environ.get("COMFY", "http://127.0.0.1:8189")
 LOOPBACK_BIND = HOST in ("127.0.0.1", "localhost", "::1")
 MAX_BODY = 1 << 20          # 1 MiB for JSON posts
@@ -67,13 +73,13 @@ def find_cast_yaml():
     return None, None
 
 
-def proxy(url, method, body=None, content_type=None):
+def proxy(url, method, body=None, content_type=None, timeout=660):
     """One bounded, redirect-free, proxy-free upstream call."""
     req = urllib.request.Request(url, data=body, method=method)
     if content_type:
         req.add_header("Content-Type", content_type)
     try:
-        with _opener.open(req, timeout=660) as r:
+        with _opener.open(req, timeout=timeout) as r:
             return r.status, r.headers.get("Content-Type"), \
                 r.read(MAX_RESPONSE + 1)
     except urllib.error.HTTPError as e:
@@ -96,8 +102,36 @@ def proxy(url, method, body=None, content_type=None):
             {"error": "upstream unreachable: " + type(e).__name__}).encode()
 
 
+def unload_ollama():
+    """Best-effort: free the VRAM Ollama holds before a Strata call.
+
+    Measured 2026-12-13: with Ollama's model resident on the same GPU,
+    Strata saw 0 MiB free, Windows paged GPU memory out to system RAM
+    and Strata's decode collapsed to ~2.8 tok/s. The two engines must
+    not co-reside; Ollama reloads its model on demand in seconds.
+    Failures here never block the Strata call itself.
+    """
+    try:
+        code, _, body = proxy(OLLAMA + "/api/ps", "GET", timeout=5)
+        if code != 200:
+            return
+        models = json.loads(body).get("models") or []
+    except Exception:
+        return
+    for m in models:
+        name = m.get("name")
+        if not name:
+            continue
+        payload = json.dumps({"model": name, "keep_alive": 0}).encode()
+        try:
+            proxy(OLLAMA + "/api/generate", "POST", payload,
+                  "application/json", timeout=30)
+        except Exception:
+            pass
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "PromptBuilder/1.1"
+    server_version = "PromptBuilder/1.2"
 
     def setup(self):
         super().setup()
@@ -165,6 +199,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/models":
             code, ctype, body = proxy(OLLAMA + "/api/tags", "GET")
             return self._send(code, ctype or "application/json", body)
+        if path == "/api/strata-status":
+            code, ctype, body = proxy(STRATA + "/v1/models", "GET",
+                                      timeout=5)
+            return self._send(code, ctype or "application/json", body)
         if path == "/comfy/view" or \
                 (path.startswith("/comfy/history/") and
                  "/" not in path[len("/comfy/history/"):] and
@@ -179,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._origin_ok():
             return self._json(403, {"error": "origin not allowed"})
         path = urllib.parse.urlparse(self.path).path
-        if path not in ("/api/chat", "/comfy/prompt"):
+        if path not in ("/api/chat", "/api/chat-strata", "/comfy/prompt"):
             return self._json(404, {"error": "not found"})
         if self.headers.get("Transfer-Encoding") is not None:
             return self._json(501, {"error": "Transfer-Encoding "
@@ -208,6 +246,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chat":
             code, rctype, rbody = proxy(OLLAMA + "/api/chat", "POST",
                                         body, ctype)
+        elif path == "/api/chat-strata":
+            unload_ollama()
+            code, rctype, rbody = proxy(
+                STRATA + "/v1/chat/completions", "POST", body, ctype)
         else:
             code, rctype, rbody = proxy(COMFY + "/prompt", "POST",
                                         body, ctype)
