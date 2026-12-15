@@ -8,17 +8,14 @@ Serves the builder page on 127.0.0.1:8077 and proxies:
   GET  /api/models      -> Ollama /api/tags
   GET  /api/strata-status -> Strata /v1/models (short timeout)
   GET  /api/cast        -> the active cast.yaml (see find_cast_yaml)
-  POST /comfy/prompt    -> ComfyUI /prompt
-  GET  /comfy/history/<id>, /comfy/view?... -> ComfyUI
 
 Environment:
   HOST      bind address (default 127.0.0.1; set 0.0.0.0 only if you
             understand that anyone on your network can then use your
-            Ollama and ComfyUI through this server)
+            Ollama and Strata through this server)
   PORT      listen port (default 8077)
   OLLAMA    Ollama base URL (default http://127.0.0.1:11434)
   STRATA    Strata base URL (default http://127.0.0.1:8080)
-  COMFY     ComfyUI base URL (default http://127.0.0.1:8189)
   CAST_YAML path to cast.yaml (overrides the search below)
 
 Concurrency: at most 64 requests are processed at once and at most
@@ -41,7 +38,6 @@ HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8077"))
 OLLAMA = os.environ.get("OLLAMA", "http://127.0.0.1:11434")
 STRATA = os.environ.get("STRATA", "http://127.0.0.1:8080")
-COMFY = os.environ.get("COMFY", "http://127.0.0.1:8189")
 LOOPBACK_BIND = HOST in ("127.0.0.1", "localhost", "::1")
 MAX_BODY = 1 << 20          # 1 MiB for JSON posts
 MAX_RESPONSE = 64 << 20     # 64 MiB for proxied responses (images)
@@ -203,12 +199,6 @@ class Handler(BaseHTTPRequestHandler):
             code, ctype, body = proxy(STRATA + "/v1/models", "GET",
                                       timeout=5)
             return self._send(code, ctype or "application/json", body)
-        if path == "/comfy/view" or \
-                (path.startswith("/comfy/history/") and
-                 "/" not in path[len("/comfy/history/"):] and
-                 len(path) > len("/comfy/history/")):
-            code, ctype, body = proxy(COMFY + self.path[len("/comfy"):], "GET")
-            return self._send(code, ctype or "application/json", body)
         return self._json(404, {"error": "not found"})
 
     def do_POST(self):
@@ -217,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._origin_ok():
             return self._json(403, {"error": "origin not allowed"})
         path = urllib.parse.urlparse(self.path).path
-        if path not in ("/api/chat", "/api/chat-strata", "/comfy/prompt"):
+        if path not in ("/api/chat", "/api/chat-strata"):
             return self._json(404, {"error": "not found"})
         if self.headers.get("Transfer-Encoding") is not None:
             return self._json(501, {"error": "Transfer-Encoding "
@@ -246,13 +236,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chat":
             code, rctype, rbody = proxy(OLLAMA + "/api/chat", "POST",
                                         body, ctype)
-        elif path == "/api/chat-strata":
+        else:
             unload_ollama()
             code, rctype, rbody = proxy(
                 STRATA + "/v1/chat/completions", "POST", body, ctype)
-        else:
-            code, rctype, rbody = proxy(COMFY + "/prompt", "POST",
-                                        body, ctype)
         return self._send(code, rctype or "application/json", rbody)
 
 

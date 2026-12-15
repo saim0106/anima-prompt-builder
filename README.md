@@ -41,8 +41,8 @@ the rules above.
   handled (thinking is disabled so the token budget is not eaten
   by the reasoning trace; models that ignore the option may still
   spend tokens on reasoning).
-- Optional: ComfyUI with an Anima model, for the one-click
-  "Generate" button (the prompt text itself can be copied anywhere).
+- An image generation setup to paste the finished prompt into
+  (for example ComfyUI with an Anima model).
 
 ## Quick start
 
@@ -57,31 +57,18 @@ python3 server.py
 - `/api/chat` → Ollama (`127.0.0.1:11434`)
 - `/api/models` → Ollama model list
 - `/api/cast` → your `cast.yaml` (see below)
-- `/comfy/prompt`, `/comfy/history/...`, `/comfy/view` → ComfyUI
-  (`127.0.0.1:8189`); only these routes are proxied
 
 Configuration via environment variables: `HOST`, `PORT`, `OLLAMA`,
-`COMFY`, `CAST_YAML`. In the default loopback mode the server also
+`STRATA`, `CAST_YAML`. In the default loopback mode the server also
 validates the `Host` header (and `Origin` on writes) so other
 websites open in your browser cannot drive it. Setting
 `HOST=0.0.0.0` exposes the tool on your network — anyone who can
-reach it can then use your Ollama and ComfyUI through it, and the
+reach it can then use your Ollama and Strata through it, and the
 Host check is relaxed to match (clients use the machine's LAN
 address) — so only do that on a trusted network.
 
-### ComfyUI setup for the Generate button
-
-The built-in generation graph expects ComfyUI on port 8189 with
-these files (the standard Anima setup):
-
-- `NovaAnimeAMV802B.safetensors` in `models/diffusion_models`
-- `qwen_3_06b_base.safetensors` in `models/text_encoders`
-- `qwen_image_vae.safetensors` in `models/vae`
-
-Start ComfyUI accordingly, e.g. `python main.py --port 8189`, or
-point the server elsewhere with `COMFY=http://127.0.0.1:8188`.
-If the files are missing, ComfyUI reports an execution error and
-the page shows it.
+Copy the finished prompt into your image generation tool of
+choice — generation itself is not part of this tool.
 
 ## Characters: cast.yaml
 
@@ -124,12 +111,15 @@ many.
   Rows are ordered left to right.
 - **Action** (Japanese): what the characters are doing. Name who does
   what; the builder turns it into body-mechanics sentences.
+  Characters may be referred to by name, by order (first, second,
+  ...), or by position (left, right) — all three work.
 - **Background** (Japanese text input), **camera** selects
   (framing / viewpoint / lens-effect — values verified against the
   Danbooru tag dictionary), and a **pose anchor** select.
-- **Build** → the finished English prompt (editable). **Copy**, or
-  **Generate** to send it to ComfyUI (1344×768 for 1–2 characters,
-  1664×832 for 3+, Nova AM graph).
+- **Quality tags** checkbox: whether the prompt starts with
+  `masterpiece, best quality, score_7, safe`.
+- **Build** → the finished English prompt (editable). **Copy** it
+  into your image generation tool.
 - **Brain (backend)**: which LLM writes the prompt. *Auto* (default)
   uses Ollama for 1–3 characters and [Strata](https://github.com/Niko1221/Strata)
   for 4+, where a larger model keeps multi-character action

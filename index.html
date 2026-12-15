@@ -54,6 +54,7 @@
   <legend>シーン</legend>
   <label>シチュエーション・動作（日本語で自由に）</label>
   <textarea id="action" placeholder="例：左の子が右の子の頭を撫でている。右の子は少し照れている"></textarea>
+  <p class="note">人物の指し方：名前／並び順（1人目・2人目）／位置（左・右）のどれでも大丈夫です。</p>
   <div class="row">
     <div>
       <label>背景・雰囲気（日本語）</label>
@@ -62,6 +63,7 @@
     <div>
       <label for="camera">画角</label>
       <select id="camera">
+        <option value="">指定なし</option>
         <option value="full body, wide shot">全身・広く</option>
         <option value="full body">全身</option>
         <option value="cowboy shot">膝上</option>
@@ -137,10 +139,6 @@
     <div>
       <button class="sub" id="modelReload" type="button">モデル再読込</button>
     </div>
-    <div>
-      <label>シード（生成用、-1または空欄でランダム）</label>
-      <input type="text" id="seed" value="-1">
-    </div>
   </div>
   <div class="row">
     <div>
@@ -159,6 +157,7 @@
   <p class="note">Strata（Qwen4-35B）は4人以上で割り当ての誤りが少ない代わりに約30秒かかります。同時に使うとGPUメモリを取り合って極端に遅くなるため、Strata生成の前にOllamaのモデルは自動で降ろされます（次回Ollama使用時に自動で読み直します）。</p>
 </fieldset>
 
+<label><input type="checkbox" id="quality" checked> クオリティタグ（masterpiece, best quality, score_7, safe）を付ける</label>
 <button id="build" type="button">プロンプトを構築</button>
 <span id="status"></span>
 
@@ -168,8 +167,6 @@
   <label>ネガティブ</label>
   <input type="text" id="neg" value="worst quality, low quality, score_1, score_2, score_3, artist name">
   <button class="sub" id="copy" type="button">コピー</button>
-  <button id="gen" type="button">ComfyUIで生成 (8189 / Nova AM)</button>
-  <div><img id="result" alt=""></div>
 </fieldset>
 
 <script>
@@ -360,12 +357,12 @@ const SYSTEM = [
   "You are a prompt builder for the Anima image generation model. Convert the user's Japanese scene description into ONE English prompt for a still image. Output ONLY the prompt text, no explanations, no quotes, no markdown.",
   "",
   "Structure, in this exact order:",
-  "1. Start with: masterpiece, best quality, score_7, safe,",
-  "2. Cast block. For ONE character: \"<Name>, <look>.\" For TWO characters: one sentence per character: \"On the left, <Name>, <look>.\" / \"On the right, <Name>, <look>.\" For THREE OR MORE characters, use enumeration style: \"<N> girls in a row. From left to right: <Name>, <look>; <Name>, <look>; ...\" Use each character's look text verbatim, in the given order.",
+  "1. Quality tags: if the input field \"quality_tags\" is true, start with: masterpiece, best quality, score_7, safe, - if it is false, do NOT add any quality or score tags; start directly with the cast block.",
+  "2. Cast block. For ONE character: \"<Name>, <look>.\" For TWO characters: one sentence per character: \"On the left, <Name>, <look>.\" / \"On the right, <Name>, <look>.\" For THREE OR MORE characters, use enumeration style: \"<N> girls in a row. From left to right: <Name>, <look>; <Name>, <look>; ...\" Use each character's look text verbatim, in the given order. Use each character's name EXACTLY as given, including any work/series attribution that is part of it (for example the \"from Vocaloid\" part of a name) - never shorten or drop it.",
   "3. If a pose anchor tag is provided, add the tag(s) right after the cast block, comma-separated.",
-  "4. Action sentences in natural English. The subject identifies the character: for ONE character use her name or \"She\"; for two characters use the POSITION (\"The girl on the left\"); for three or more use the ORDINAL matching the character's \"order\" number in the input (\"The first girl from the left\", \"The second girl from the left\", ...). Describe body mechanics concretely: which hand does what, what it touches or holds, posture, and for any held item, whose hand holds it and how it tilts or points. One action per sentence. Translate the user's Japanese action description faithfully; do not invent new actions.",
+  "4. Action sentences in natural English. The subject identifies the character: for ONE character use her name or \"She\"; for two characters use the POSITION (\"The girl on the left\"); for three or more use the ORDINAL matching the character's \"order\" number in the input (\"The first girl from the left\", \"The second girl from the left\", ...). Describe body mechanics concretely: which hand does what, what it touches or holds, posture, and for any held item, whose hand holds it and how it tilts or points. One action per sentence. Translate the user's Japanese action description faithfully; do not invent new actions. The user may refer to a character by name, by order number, or by position - resolve every reference against the cast list and the subject forms above.",
   "5. Reaction sentences: each character's expression/reaction goes inside that character's own reaction sentence, using the same subject form as the action sentences (e.g. \"The girl on the right smiles in surprise, her shoulders jumping slightly.\"). NEVER put expressions in the cast block.",
-  "6. Camera: write the given camera wording as its OWN short sentence (e.g. \"The camera frames her upper body.\" or \"Seen from behind.\"), placed after the action/reaction sentences and before the background sentence. The camera value may combine framing, viewpoint, and lens/effect parts - keep ALL of them in that sentence.",
+  "6. Camera: write the given camera wording as its OWN short sentence, placed after the action/reaction sentences and before the background sentence. NEVER use the word \"camera\" in this sentence - phrase it as a shot description (e.g. \"An upper-body shot.\" or \"Seen from behind.\"). The camera value may combine framing, viewpoint, and lens/effect parts - keep ALL of them in that sentence. If the camera value is empty, write NO camera sentence and do not invent one.",
   "7. Background: ONE separate final sentence that starts with \"The background is\", translated from the user's background description. Never merge the camera and the background into one sentence. If the background description is empty, omit the background sentence entirely.",
   "",
   "Rules: Tags are used ONLY in the cast block and the pose anchor. Everything else is natural English sentences. Never write heights, sizes, or annotation-like labels. Never add characters, items, or actions the user did not describe. Use the standard English names for Japanese items and foods (for example: candied apple for ringo-ame, festival stall for yatai, leisure sheet for the picnic blanket). Keep the whole prompt under 220 words."
@@ -454,13 +451,13 @@ function gather() {
     camera: [document.getElementById("camera").value,
              document.getElementById("angle").value,
              document.getElementById("lens").value].filter(Boolean).join(", "),
+    quality_tags: document.getElementById("quality").checked,
     pose_anchor_tag: document.getElementById("pose").value
   };
 }
 
 const status = t => { document.getElementById("status").textContent = t; };
 
-let builtCount = 0;
 let genOp = 0;
 
 async function buildWithOllama(model, data) {
@@ -540,8 +537,9 @@ document.getElementById("build").onclick = async () => {
       text = await buildWithOllama(model, data);
       usedNote = "（Ollamaで構築）";
     }
+    if (!data.background_ja)
+      text = text.replace(/\s*The background is[^.]*\.?\s*$/, "");
     document.getElementById("out").value = text;
-    builtCount = data.characters.length;
     if (genOp === myBuild) status("構築できました" + usedNote);
   } catch (e) {
     if (genOp === myBuild)
@@ -564,130 +562,6 @@ document.getElementById("copy").onclick = async () => {
   }
 };
 
-document.getElementById("gen").onclick = async () => {
-  const prompt = document.getElementById("out").value.trim();
-  if (!prompt) { status("先にプロンプトを構築してください"); return; }
-  const seedRaw = document.getElementById("seed").value.trim();
-  let seed;
-  if (seedRaw === "" || seedRaw === "-1") seed = Math.floor(Math.random() * 1e9);
-  else if (/^\d+$/.test(seedRaw) && Number.isSafeInteger(Number(seedRaw)))
-    seed = Number(seedRaw);
-  else { status("シードは空欄か -1（ランダム）、または安全な整数で入力してください"); return; }
-  const nChars = builtCount || gather().characters.length;
-  const W = nChars >= 3 ? 1664 : 1344, H = nChars >= 3 ? 832 : 768;
-  const graph = {
-    "1": { class_type: "UNETLoader", inputs: { unet_name: "NovaAnimeAMV802B.safetensors", weight_dtype: "default" } },
-    "2": { class_type: "CLIPLoader", inputs: { clip_name: "qwen_3_06b_base.safetensors", type: "stable_diffusion" } },
-    "3": { class_type: "VAELoader", inputs: { vae_name: "qwen_image_vae.safetensors" } },
-    "4": { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: prompt } },
-    "5": { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: document.getElementById("neg").value } },
-    "6": { class_type: "EmptyLatentImage", inputs: { width: W, height: H, batch_size: 1 } },
-    "7": { class_type: "ModelSamplingAuraFlow", inputs: { model: ["1", 0], shift: 3.0 } },
-    "8": { class_type: "KSampler", inputs: { model: ["7", 0], seed: seed, steps: 30, cfg: 4.5, sampler_name: "euler", scheduler: "simple", positive: ["4", 0], negative: ["5", 0], latent_image: ["6", 0], denoise: 1.0 } },
-    "9": { class_type: "VAEDecode", inputs: { samples: ["8", 0], vae: ["3", 0] } },
-    "10": { class_type: "SaveImage", inputs: { images: ["9", 0], filename_prefix: "builder/gen" } }
-  };
-  status("生成中… seed=" + seed);
-  document.getElementById("gen").disabled = true;
-  const op = ++genOp;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 10 * 60 * 1000);
-  try {
-    const r = await fetch("/comfy/prompt", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: graph }), signal: ctl.signal
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      let msg = d.error && (d.error.message || d.error) || ("HTTP " + r.status);
-      if (d.node_errors) {
-        const parts = [];
-        for (const nid in d.node_errors) {
-          const ne = d.node_errors[nid];
-          const errs = (ne.errors || []).map(x =>
-            [x.message, x.details].filter(Boolean).join(": ")).filter(Boolean);
-          if (errs.length) parts.push("node " + nid + ": " + errs.join("; "));
-        }
-        if (parts.length) msg += " (" + parts.join(" / ").slice(0, 300) + ")";
-      }
-      throw new Error(String(msg).slice(0, 400));
-    }
-    const pid = d.prompt_id;
-    if (!pid) throw new Error("prompt_idなし: " + JSON.stringify(d).slice(0, 200));
-    const sleep = ms => new Promise((res, rej) => {
-      if (ctl.signal.aborted) return rej(new Error("timeout"));
-      const onAbort = () => { clearTimeout(t); rej(new Error("timeout")); };
-      const t = setTimeout(() => {
-        ctl.signal.removeEventListener("abort", onAbort);
-        res();
-      }, ms);
-      ctl.signal.addEventListener("abort", onAbort, { once: true });
-    });
-    let fails = 0, finished = false;
-    while (!finished) {
-      await sleep(5000);
-      let entry = null;
-      try {
-        const hr = await fetch("/comfy/history/" + pid, { signal: ctl.signal });
-        if (!hr.ok) throw new Error("HTTP " + hr.status);
-        const hd = await hr.json();
-        entry = hd[pid];
-        fails = 0;
-      } catch (e) {
-        if (ctl.signal.aborted) throw new Error("タイムアウトしました（10分）");
-        if (++fails >= 3) throw new Error("履歴の取得に失敗しました: " + e.message);
-        continue;
-      }
-      if (!entry) continue;
-      if (entry.status && entry.status.status_str === "error") {
-        let detail = "";
-        const msgs = entry.status.messages || [];
-        for (const m of msgs) {
-          if (m[0] === "execution_error" && m[1] && m[1].exception_message)
-            detail = ": " + m[1].exception_message;
-        }
-        throw new Error("ComfyUIで実行エラーが発生しました" + detail.slice(0, 300));
-      }
-      let imgInfo = null;
-      if (entry.outputs) {
-        for (const nid in entry.outputs) {
-          const imgs = entry.outputs[nid].images || [];
-          if (imgs.length) { imgInfo = imgs[0]; break; }
-        }
-      }
-      if (imgInfo) {
-        const url = "/comfy/view?filename=" + encodeURIComponent(imgInfo.filename) +
-          "&subfolder=" + encodeURIComponent(imgInfo.subfolder || "") + "&type=output";
-        await new Promise((resolve, reject) => {
-          const img = document.getElementById("result");
-          const onAbort = () => {
-            cleanup(); img.removeAttribute("src"); reject(new Error("timeout"));
-          };
-          const cleanup = () => {
-            img.onload = null; img.onerror = null;
-            ctl.signal.removeEventListener("abort", onAbort);
-          };
-          img.onload = () => { cleanup(); resolve(); };
-          img.onerror = () => { cleanup(); reject(new Error("画像の読み込みに失敗しました")); };
-          ctl.signal.addEventListener("abort", onAbort, { once: true });
-          img.src = url;
-        });
-        if (ctl.signal.aborted) throw new Error("timeout");
-        if (op === genOp) status("生成できました seed=" + seed);
-        finished = true;
-      } else if (entry.status && entry.status.completed) {
-        throw new Error("生成は完了しましたが画像がありませんでした");
-      }
-    }
-  } catch (e) {
-    if (op === genOp)
-      status("生成エラー: " + (ctl.signal.aborted && !String(e.message).includes("タイムアウト")
-        ? "タイムアウトしました（10分）" : e.message));
-  } finally {
-    clearTimeout(timer);
-    document.getElementById("gen").disabled = false;
-  }
-};
 </script>
 </body>
 </html>
