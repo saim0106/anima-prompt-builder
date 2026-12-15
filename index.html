@@ -537,6 +537,12 @@ document.getElementById("build").onclick = async () => {
       text = await buildWithOllama(model, data);
       usedNote = "（Ollamaで構築）";
     }
+    if (!data.camera)
+      text = text.split(/(?<=\.)\s+/).filter(s =>
+        !/^the camera\b/i.test(s) &&
+        !/^(an?|the)\b[^.]*\bshot\.?$/i.test(s) &&
+        !/^seen from (above|below|behind|the side|the front)\.?$/i.test(s)
+      ).join(" ");
     if (!data.background_ja)
       text = text.replace(/\s*The background is[^.]*\.?\s*$/, "");
     document.getElementById("out").value = text;
